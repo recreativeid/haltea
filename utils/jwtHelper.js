@@ -58,3 +58,15 @@ export function requireAdmin(req, res, next) {
     req.user = user;
     next();
 }
+
+export function requireAdminOrMitra(req, res, next) {
+    const user = getAuthUser(req);
+    if (!user) {
+        return res.status(401).json({ error: 'Unauthorized' });
+    }
+    if (user.role !== 'admin' && user.role !== 'mitra') {
+        return res.status(403).json({ error: 'Forbidden: Admin or Mitra only' });
+    }
+    req.user = user;
+    next();
+}

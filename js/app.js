@@ -176,44 +176,42 @@ async function handleClientSideMock(url, config = {}) {
     else if (path.includes('/api/')) path = path.substring(path.indexOf('/api/') + 4);
     if (!path.startsWith('/')) path = '/' + path;
 
-    // --- AUTH ---
+    // --- AUTH (3 ROLES: ADMIN, MITRA, KASIR) ---
+    const defaultMockUsers = [
+        { id: 1, username: 'admin', password: 'admin123', role: 'admin', nama: 'Admin Gudang Pusat', mitra_id: null, nama_booth: 'Gudang Pusat HALTEA', created_at: '2026-08-01' },
+        { id: 2, username: 'mitra', password: 'mitra123', role: 'mitra', nama: 'Mitra Booth Pusat', mitra_id: 2, nama_booth: 'HALTEA Booth Pusat', created_at: '2026-08-01' },
+        { id: 3, username: 'kasir', password: 'kasir123', role: 'kasir', nama: 'Kasir Booth Pusat', mitra_id: 2, nama_booth: 'HALTEA Booth Pusat', created_at: '2026-08-01' }
+    ];
+    if (!localStorage.getItem('haltea_users_v2')) {
+        setMockStorage('users_v2', defaultMockUsers);
+    }
+
     if (path === '/login' && method === 'POST') {
         const { username = '', password = '' } = body;
-        const u = username.trim().toLowerCase();
+        const u = username.trim().toLowerCase().replace('@haltea.com', '');
         const p = password.trim();
-        
-        let role = null;
-        let nama = '';
-        if (u === 'admin' || u === 'admin@haltea.com') {
-            if (p === 'admin123' || p === 'admin' || p === '123456' || p === 'password') {
-                role = 'admin';
-                nama = 'Administrator';
-            }
-        } else if (u === 'kasir' || u === 'kasir@haltea.com') {
-            if (p === 'kasir123' || p === 'kasir' || p === '123456' || p === 'karyawan123') {
-                role = 'kasir';
-                nama = 'Kasir Haltea';
-            }
-        } else if (u === 'karyawan' || u === 'karyawan@haltea.com') {
-            if (p === 'karyawan123' || p === 'karyawan' || p === 'kasir123' || p === '123456') {
-                role = 'kasir';
-                nama = 'karyawan Haltea';
-            }
-        }
+        const mockUsers = getMockStorage('users_v2', defaultMockUsers);
+        let found = mockUsers.find(x => x.username.toLowerCase() === u && x.password === p);
 
-        // Generic fallback on static host if standard credentials provided
-        if (!role && (p === 'admin123' || p === 'kasir123' || p === 'karyawan123' || p === '123456')) {
-            role = u.includes('admin') ? 'admin' : 'kasir';
-            nama = u.charAt(0).toUpperCase() + u.slice(1);
-        }
+        // Backward compatible aliases
+        if (!found && (u === 'admin') && (p === 'admin123' || p === 'admin' || p === '123456')) found = mockUsers[0];
+        if (!found && (u === 'mitra') && (p === 'mitra123' || p === 'mitra' || p === '123456')) found = mockUsers[1];
+        if (!found && (u === 'kasir' || u === 'karyawan') && (p === 'kasir123' || p === 'karyawan123' || p === 'kasir' || p === '123456')) found = mockUsers[2];
 
-
-        if (role) {
+        if (found) {
             const token = 'mock_jwt_token_' + Date.now();
-            const session = { id: 1, username: u, role, nama, token };
+            const session = {
+                id: found.id,
+                username: found.username,
+                role: found.role,
+                nama: found.nama,
+                mitra_id: found.role === 'mitra' ? found.id : (found.mitra_id || null),
+                nama_booth: found.nama_booth || found.nama,
+                token
+            };
             localStorage.setItem('auth_token', token);
             localStorage.setItem('haltea_session', JSON.stringify(session));
-            return new Response(JSON.stringify({ success: true, token, role, nama }), { status: 200 });
+            return new Response(JSON.stringify({ success: true, ...session }), { status: 200 });
         } else {
             return new Response(JSON.stringify({ success: false, message: 'Username atau password salah.' }), { status: 401 });
         }
@@ -284,6 +282,15 @@ async function handleClientSideMock(url, config = {}) {
 
     if (path === '/barang' && method === 'POST') {
         const barang = getMockStorage('barang', DEFAULT_BARANG);
+        const kode = (body.kode_barang || '').trim();
+        const nama = (body.nama_barang || '').trim();
+        if (!kode || !nama) {
+            return new Response(JSON.stringify({ error: 'Kode dan Nama Bahan Baku wajib diisi.' }), { status: 400 });
+        }
+        const existing = barang.find(b => (b.kode_barang || '').trim().toLowerCase() === kode.toLowerCase());
+        if (existing) {
+            return new Response(JSON.stringify({ error: `Kode Barang '${kode}' sudah digunakan. Silakan gunakan kode lain.` }), { status: 400 });
+        }
         const newId = barang.length ? Math.max(...barang.map(b => b.id)) + 1 : 1;
         const item = { ...body, id: newId };
         barang.push(item);
@@ -310,6 +317,13 @@ async function handleClientSideMock(url, config = {}) {
         const barang = getMockStorage('barang', DEFAULT_BARANG);
         const idx = barang.findIndex(x => x.id === id);
         if (idx !== -1) {
+            const kode = (body.kode_barang || '').trim();
+            if (kode) {
+                const existing = barang.find(b => b.id !== id && (b.kode_barang || '').trim().toLowerCase() === kode.toLowerCase());
+                if (existing) {
+                    return new Response(JSON.stringify({ error: `Kode Barang '${kode}' sudah digunakan oleh bahan baku lain.` }), { status: 400 });
+                }
+            }
             barang[idx] = { ...barang[idx], ...body, id };
             setMockStorage('barang', barang);
             return new Response(JSON.stringify({ success: true }), { status: 200 });
@@ -907,6 +921,209 @@ async function handleClientSideMock(url, config = {}) {
         }
     }
 
+    // --- MOCK USERS, FRANCHISE HARGA, ORDERS, BELANJA & KEUANGAN MANUAL (FOR GITHUB PAGES / OFFLINE) ---
+    const sessObj = (() => { try { return JSON.parse(localStorage.getItem('haltea_session') || '{}'); } catch { return {}; } })();
+    const sessRole = sessObj.role || 'admin';
+    const sessId = sessObj.id || 1;
+
+    if (path === '/users' || path.startsWith('/users/')) {
+        let users = getMockStorage('users_v2', defaultMockUsers);
+        if (path === '/users' && method === 'GET') {
+            const out = sessRole === 'mitra' ? users.filter(u => u.role === 'kasir' && String(u.mitra_id) === String(sessId)) : users;
+            return new Response(JSON.stringify(out), { status: 200 });
+        }
+        if (path === '/users' && method === 'POST') {
+            const cleanRole = sessRole === 'mitra' ? 'kasir' : (body.role || 'kasir');
+            const newU = {
+                id: Date.now(),
+                username: String(body.username || '').trim().toLowerCase(),
+                password: String(body.password || '123456'),
+                role: cleanRole,
+                nama: body.nama || body.username,
+                mitra_id: sessRole === 'mitra' ? sessId : (cleanRole === 'mitra' ? null : (body.mitra_id || 2)),
+                nama_booth: sessRole === 'mitra' ? (sessObj.nama_booth || sessObj.nama) : (body.nama_booth || body.nama),
+                created_at: todayDateIso
+            };
+            users.push(newU);
+            setMockStorage('users_v2', users);
+            return new Response(JSON.stringify({ success: true, id: newU.id }), { status: 201 });
+        }
+        const uid = path.split('/')[2];
+        if (method === 'PUT') {
+            users = users.map(u => String(u.id) === String(uid) ? { ...u, nama: body.nama || u.nama, role: sessRole === 'mitra' ? 'kasir' : (body.role || u.role), password: body.password || u.password } : u);
+            setMockStorage('users_v2', users);
+            return new Response(JSON.stringify({ success: true }), { status: 200 });
+        }
+        if (method === 'DELETE') {
+            users = users.filter(u => String(u.id) !== String(uid));
+            setMockStorage('users_v2', users);
+            return new Response(JSON.stringify({ success: true }), { status: 200 });
+        }
+    }
+
+    if (path === '/franchise/harga' || path.startsWith('/franchise/harga/')) {
+        const defaultHarga = [
+            { id: 1, nama_bahan: 'Dark Choco', berat_paket_gram: 1000, harga_beli_supplier: 78000, harga_markup: 80000, jumlah_porsi: 22, harga_mitra_porsi: 4000, harga_half_kg: null, harga_quarter_kg: null, satuan: 'gr' },
+            { id: 2, nama_bahan: 'Matcha', berat_paket_gram: 1000, harga_beli_supplier: 75000, harga_markup: 77000, jumlah_porsi: 22, harga_mitra_porsi: 4000, harga_half_kg: null, harga_quarter_kg: null, satuan: 'gr' },
+            { id: 3, nama_bahan: 'Cappuchino', berat_paket_gram: 1000, harga_beli_supplier: 103800, harga_markup: 110000, jumlah_porsi: 22, harga_mitra_porsi: 5500, harga_half_kg: null, harga_quarter_kg: null, satuan: 'gr' }
+        ];
+        let list = getMockStorage('franchise_harga', defaultHarga);
+        const enrich = (r) => {
+            const porsi = Math.max(1, Number(r.jumlah_porsi) || 1);
+            const markup = Number(r.harga_markup) || Number(r.harga_beli_supplier) || 0;
+            const modalPorsi = Math.round((markup / porsi) * 100) / 100;
+            const mitraPorsi = Number(r.harga_mitra_porsi) || 0;
+            const paketMitra = Math.round(mitraPorsi * porsi);
+            return {
+                ...r,
+                modal_porsi: modalPorsi,
+                margin_porsi: Math.round((mitraPorsi - modalPorsi) * 100) / 100,
+                harga_paket_mitra: paketMitra,
+                total_untung_paket: Math.round(paketMitra - (Number(r.harga_beli_supplier) || 0)),
+                harga_half_kg_calc: r.harga_half_kg != null && r.harga_half_kg !== '' ? Number(r.harga_half_kg) : Math.round(paketMitra * 0.5),
+                harga_quarter_kg_calc: r.harga_quarter_kg != null && r.harga_quarter_kg !== '' ? Number(r.harga_quarter_kg) : Math.round(paketMitra * 0.25)
+            };
+        };
+        if (path === '/franchise/harga' && method === 'GET') {
+            const out = list.map(enrich);
+            if (sessRole !== 'admin') {
+                return new Response(JSON.stringify(out.map(({ harga_beli_supplier, harga_markup, modal_porsi, margin_porsi, total_untung_paket, ...safe }) => safe)), { status: 200 });
+            }
+            return new Response(JSON.stringify(out), { status: 200 });
+        }
+        if (path === '/franchise/harga' && method === 'POST') {
+            const item = { id: Date.now(), ...body };
+            list.push(item);
+            setMockStorage('franchise_harga', list);
+            return new Response(JSON.stringify({ success: true, id: item.id }), { status: 201 });
+        }
+        const hid = path.split('/')[3];
+        if (method === 'PUT') {
+            list = list.map(x => String(x.id) === String(hid) ? { ...x, ...body } : x);
+            setMockStorage('franchise_harga', list);
+            return new Response(JSON.stringify({ success: true }), { status: 200 });
+        }
+        if (method === 'DELETE') {
+            list = list.filter(x => String(x.id) !== String(hid));
+            setMockStorage('franchise_harga', list);
+            return new Response(JSON.stringify({ success: true }), { status: 200 });
+        }
+    }
+
+    if (path === '/franchise/orders' || path.startsWith('/franchise/orders/')) {
+        let orders = getMockStorage('franchise_orders', []);
+        if (path === '/franchise/orders' && method === 'GET') {
+            const out = sessRole === 'mitra' ? orders.filter(o => String(o.mitra_id) === String(sessId)) : orders;
+            return new Response(JSON.stringify(out), { status: 200 });
+        }
+        if (path === '/franchise/orders' && method === 'POST') {
+            const hargaMaster = getMockStorage('franchise_harga', []);
+            let totalMitra = 0, totalModal = 0;
+            const items = (body.items || []).map(it => {
+                const qty = Math.max(1, Number(it.qty) || 1);
+                const sub = Math.round((Number(it.harga_satuan_mitra) || 0) * qty);
+                const ref = hargaMaster.find(h => String(h.id) === String(it.bahan_id));
+                const modalSub = ref ? Math.round(((Number(it.berat_gram) || 1000) / (Number(ref.berat_paket_gram) || 1000)) * (Number(ref.harga_beli_supplier) || 0) * qty) : 0;
+                totalMitra += sub;
+                totalModal += modalSub;
+                return { ...it, subtotal_mitra: sub, modal_supplier_subtotal: modalSub, profit_margin: sub - modalSub };
+            });
+            const noNota = `HT-${todayDateIso.replace(/-/g, '')}-${Math.floor(100 + Math.random() * 900)}`;
+            const ord = {
+                id: Date.now(),
+                no_nota: noNota,
+                tanggal: body.tanggal || todayDateIso,
+                mitra_id: sessRole === 'mitra' ? sessId : (body.mitra_id || null),
+                nama_mitra: sessRole === 'mitra' ? (sessObj.nama_booth || sessObj.nama) : (body.nama_mitra || 'Mitra'),
+                items,
+                total_mitra: totalMitra,
+                total_modal_supplier: totalModal,
+                total_profit_stokis: totalMitra - totalModal,
+                status_order: sessRole === 'mitra' ? 'menunggu' : (body.status_order || 'selesai'),
+                status_bayar: sessRole === 'mitra' ? 'belum_lunas' : (body.status_bayar || 'lunas'),
+                catatan: body.catatan || ''
+            };
+            orders.unshift(ord);
+            setMockStorage('franchise_orders', orders);
+            return new Response(JSON.stringify({ success: true, id: ord.id, no_nota: noNota }), { status: 201 });
+        }
+        const oid = path.split('/')[3];
+        if (method === 'PUT') {
+            orders = orders.map(o => String(o.id) === String(oid) ? { ...o, status_order: body.status_order || o.status_order, status_bayar: body.status_bayar || o.status_bayar } : o);
+            setMockStorage('franchise_orders', orders);
+            return new Response(JSON.stringify({ success: true }), { status: 200 });
+        }
+        if (method === 'DELETE') {
+            orders = orders.filter(o => String(o.id) !== String(oid));
+            setMockStorage('franchise_orders', orders);
+            return new Response(JSON.stringify({ success: true }), { status: 200 });
+        }
+    }
+
+    if (path === '/belanja' || path.startsWith('/belanja/')) {
+        let list = getMockStorage('belanja_bahan', []);
+        if (path === '/belanja' && method === 'GET') {
+            const out = sessRole === 'mitra'
+                ? list.filter(b => b.owner_role === 'mitra' && String(b.mitra_id) === String(sessId))
+                : list.filter(b => b.owner_role === 'admin');
+            return new Response(JSON.stringify(out), { status: 200 });
+        }
+        if (path === '/belanja' && method === 'POST') {
+            const total = (body.items || []).reduce((s, it) => s + ((Number(it.qty_beli) || 0) * (Number(it.harga_aktual) || 0)), 0);
+            const row = {
+                id: Date.now(),
+                tanggal: body.tanggal || todayDateIso,
+                owner_role: sessRole === 'mitra' ? 'mitra' : 'admin',
+                mitra_id: sessRole === 'mitra' ? sessId : null,
+                sumber: body.sumber || 'manual',
+                supplier_nama: body.supplier_nama || '',
+                items: body.items || [],
+                total_belanja: total,
+                catatan: body.catatan || ''
+            };
+            list.unshift(row);
+            setMockStorage('belanja_bahan', list);
+            return new Response(JSON.stringify({ success: true, id: row.id }), { status: 201 });
+        }
+        const bid = path.split('/')[2];
+        if (method === 'DELETE') {
+            list = list.filter(x => String(x.id) !== String(bid));
+            setMockStorage('belanja_bahan', list);
+            return new Response(JSON.stringify({ success: true }), { status: 200 });
+        }
+    }
+
+    if (path === '/keuangan/manual' || path.startsWith('/keuangan/manual/')) {
+        let list = getMockStorage('keuangan_manual', []);
+        if (path === '/keuangan/manual' && method === 'GET') {
+            const out = sessRole === 'mitra'
+                ? list.filter(k => k.scope === 'booth' && String(k.mitra_id) === String(sessId))
+                : list.filter(k => k.scope === 'gudang');
+            return new Response(JSON.stringify(out), { status: 200 });
+        }
+        if (path === '/keuangan/manual' && method === 'POST') {
+            const row = {
+                id: Date.now(),
+                tanggal: body.tanggal || todayDateIso,
+                scope: sessRole === 'mitra' ? 'booth' : 'gudang',
+                mitra_id: sessRole === 'mitra' ? sessId : null,
+                tipe: body.tipe || 'keluar',
+                kategori: body.kategori || 'Operasional',
+                keterangan: body.keterangan || '',
+                nominal: Number(body.nominal) || 0
+            };
+            list.unshift(row);
+            setMockStorage('keuangan_manual', list);
+            return new Response(JSON.stringify({ success: true, id: row.id }), { status: 201 });
+        }
+        const kid = path.split('/')[3];
+        if (method === 'DELETE') {
+            list = list.filter(x => String(x.id) !== String(kid));
+            setMockStorage('keuangan_manual', list);
+            return new Response(JSON.stringify({ success: true }), { status: 200 });
+        }
+    }
+
     return new Response(JSON.stringify({ error: 'Not found' }), { status: 404 });
 }
 
@@ -984,7 +1201,15 @@ async function checkAuth() {
         const res = await apiFetch('/api/auth/status');
         const data = await res.json();
         if (data.authenticated || data.logged_in) {
-            currentUser = { role: data.role || data.user?.role, nama: data.nama || data.user?.nama };
+            currentUser = {
+                id: data.id || data.user?.id || 1,
+                role: data.role || data.user?.role,
+                nama: data.nama || data.user?.nama,
+                mitra_id: data.mitra_id || data.user?.mitra_id || null,
+                nama_booth: data.nama_booth || data.user?.nama_booth || null,
+                avatar: data.avatar || data.user?.avatar || null
+            };
+            window.currentUser = currentUser;
             showApp();
         } else {
             showLogin();
@@ -1065,21 +1290,22 @@ function doLogout() {
 }
 
 // ============================================================
-// SIDEBAR SETUP (role-based)
+// SIDEBAR SETUP (3 ROLES: ADMIN GUDANG, MITRA BOOTH, KASIR)
 // ============================================================
 const ADMIN_NAV = [
-    { id: 'dashboard', icon: 'fa-chart-pie', label: 'Dashboard', role: 'all' },
-    { id: 'transaksi', icon: 'fa-shopping-cart', label: 'Transaksi Penjualan', role: 'all' },
-    { id: 'riwayat_transaksi', icon: 'fa-clock-rotate-left', label: 'Riwayat Transaksi', role: 'all' },
-    { id: 'stok', icon: 'fa-boxes', label: 'Kelola Stok Gudang', role: 'admin' },
-    { id: 'sop', icon: 'fa-utensils', label: 'Kelola & Input Takaran Menu', role: 'admin' },
-    { id: 'prediksi', icon: 'fa-chart-line', label: 'Prediksi Bahan Baku', role: 'admin' },
-    { id: 'laporan_keuangan', icon: 'fa-file-invoice-dollar', label: 'Laporan Keuangan', role: 'admin' },
-    { id: 'arus_kas', icon: 'fa-money-bill-transfer', label: 'Laporan Arus Kas', role: 'admin' },
-    { id: 'absensi_staf', icon: 'fa-user-check', label: 'Cek Absensi Karyawan', role: 'admin' },
-    { id: 'kelola_karyawan', icon: 'fa-users-gear', label: 'Kelola Akun Karyawan', role: 'admin' },
-    { id: 'stok_karyawan', icon: 'fa-boxes-stacked', label: 'Stok Bahan Baku', role: 'kasir' },
-    { id: 'absensi_karyawan', icon: 'fa-user-clock', label: 'Absensi Karyawan', role: 'kasir' },
+    { id: 'dashboard', icon: 'fa-chart-pie', label: 'Dashboard', roles: ['admin', 'mitra', 'kasir'] },
+    { id: 'harga_franchise', icon: 'fa-tags', label: 'Harga & Margin Franchise', roles: ['admin'] },
+    { id: 'belanja_bahan', icon: 'fa-cart-flatbed', label: 'Belanja & Order Bahan', roles: ['admin', 'mitra'] },
+    { id: 'transaksi', icon: 'fa-shopping-cart', label: 'Transaksi Penjualan', roles: ['mitra', 'kasir'] },
+    { id: 'riwayat_transaksi', icon: 'fa-clock-rotate-left', label: 'Riwayat Transaksi', roles: ['admin', 'mitra', 'kasir'] },
+    { id: 'stok', icon: 'fa-boxes', label: 'Kelola Stok Bahan', roles: ['admin', 'mitra'] },
+    { id: 'sop', icon: 'fa-utensils', label: 'Kelola & Input Takaran Menu', roles: ['admin', 'mitra'] },
+    { id: 'prediksi', icon: 'fa-chart-line', label: 'Prediksi Bahan Baku', roles: ['admin', 'mitra'] },
+    { id: 'laporan_keuangan', icon: 'fa-file-invoice-dollar', label: 'Laporan Keuangan', roles: ['admin', 'mitra'] },
+    { id: 'absensi_staf', icon: 'fa-user-check', label: 'Cek Absensi Karyawan', roles: ['admin', 'mitra'] },
+    { id: 'kelola_karyawan', icon: 'fa-users-gear', label: 'Kelola Akun Pengguna', roles: ['admin', 'mitra'] },
+    { id: 'stok_karyawan', icon: 'fa-boxes-stacked', label: 'Stok Bahan Baku', roles: ['kasir'] },
+    { id: 'absensi_karyawan', icon: 'fa-user-clock', label: 'Absensi Karyawan', roles: ['kasir'] },
 ];
 
 function renderBottomNav(role) {
@@ -1092,24 +1318,43 @@ function renderBottomNav(role) {
                 <i class="fas fa-shapes text-base mb-0.5"></i>
                 <span class="text-[10px] font-semibold tracking-tight">Dashboard</span>
             </button>
+            <button onclick="showPage('harga_franchise')" id="bottom-nav-harga-franchise" class="mobile-nav-btn flex flex-col items-center justify-center py-1 px-3 text-gray-500 dark:text-gray-400 active:scale-95 transition-all">
+                <i class="fas fa-tags text-base mb-0.5"></i>
+                <span class="text-[10px] font-semibold tracking-tight">Franchise</span>
+            </button>
+            <button onclick="showPage('belanja_bahan')" id="bottom-nav-belanja-bahan" class="mobile-nav-btn flex flex-col items-center justify-center py-1 px-3 text-gray-500 dark:text-gray-400 active:scale-95 transition-all">
+                <i class="fas fa-cart-flatbed text-base mb-0.5"></i>
+                <span class="text-[10px] font-semibold tracking-tight">Belanja</span>
+            </button>
+            <button onclick="showPage('laporan_keuangan')" id="bottom-nav-laporan-keuangan" class="mobile-nav-btn flex flex-col items-center justify-center py-1 px-3 text-gray-500 dark:text-gray-400 active:scale-95 transition-all">
+                <i class="fas fa-file-invoice-dollar text-base mb-0.5"></i>
+                <span class="text-[10px] font-semibold tracking-tight">Keuangan</span>
+            </button>
+        `;
+    } else if (role === 'mitra') {
+        container.innerHTML = `
+            <button onclick="showPage('dashboard')" id="bottom-nav-dashboard" class="mobile-nav-btn active flex flex-col items-center justify-center py-1 px-3 text-gray-500 dark:text-gray-400 active:scale-95 transition-all">
+                <i class="fas fa-shapes text-base mb-0.5"></i>
+                <span class="text-[10px] font-semibold tracking-tight">Dashboard</span>
+            </button>
             <button onclick="showPage('transaksi')" id="bottom-nav-transaksi" class="mobile-nav-btn relative flex flex-col items-center justify-center py-1 px-3 text-gray-500 dark:text-gray-400 active:scale-95 transition-all">
                 <div class="relative inline-block">
                     <i class="fas fa-money-bill-wave text-base mb-0.5"></i>
                     <span id="bottom-nav-cart-badge" class="hidden absolute -top-1.5 -right-2 bg-white text-red-600 text-[9px] font-bold px-1 py-0.2 rounded-full min-w-[15px] text-center shadow-xs">0</span>
                 </div>
-                <span class="text-[10px] font-semibold tracking-tight">Transaksi</span>
+                <span class="text-[10px] font-semibold tracking-tight">Kasir</span>
             </button>
-            <button onclick="showPage('sop')" id="bottom-nav-sop" class="mobile-nav-btn flex flex-col items-center justify-center py-1 px-3 text-gray-500 dark:text-gray-400 active:scale-95 transition-all">
-                <i class="fas fa-utensils text-base mb-0.5"></i>
-                <span class="text-[10px] font-semibold tracking-tight">Takaran</span>
+            <button onclick="showPage('belanja_bahan')" id="bottom-nav-belanja-bahan" class="mobile-nav-btn flex flex-col items-center justify-center py-1 px-3 text-gray-500 dark:text-gray-400 active:scale-95 transition-all">
+                <i class="fas fa-cart-flatbed text-base mb-0.5"></i>
+                <span class="text-[10px] font-semibold tracking-tight">Order</span>
             </button>
-            <button onclick="showPage('stok')" id="bottom-nav-stok" class="mobile-nav-btn flex flex-col items-center justify-center py-1 px-3 text-gray-500 dark:text-gray-400 active:scale-95 transition-all">
-                <i class="fas fa-box-archive text-base mb-0.5"></i>
-                <span class="text-[10px] font-semibold tracking-tight">Stok</span>
+            <button onclick="showPage('laporan_keuangan')" id="bottom-nav-laporan-keuangan" class="mobile-nav-btn flex flex-col items-center justify-center py-1 px-3 text-gray-500 dark:text-gray-400 active:scale-95 transition-all">
+                <i class="fas fa-file-invoice-dollar text-base mb-0.5"></i>
+                <span class="text-[10px] font-semibold tracking-tight">Keuangan</span>
             </button>
         `;
     } else {
-        // Kasir / Karyawan: 4 Featured Menus (Dashboard, Transaksi, Stok Bahan, Absensi Karyawan)
+        // Kasir / Karyawan: 4 Featured Menus
         container.innerHTML = `
             <button onclick="showPage('dashboard')" id="bottom-nav-dashboard" class="mobile-nav-btn active flex flex-col items-center justify-center py-1 px-3 text-gray-500 dark:text-gray-400 active:scale-95 transition-all">
                 <i class="fas fa-shapes text-base mb-0.5"></i>
@@ -1136,9 +1381,9 @@ function renderBottomNav(role) {
 window.renderBottomNav = renderBottomNav;
 
 function setupSidebar() {
-    // User info
+    window.currentUser = currentUser;
     const role = currentUser?.role || 'kasir';
-    const nama = currentUser?.nama || (role === 'admin' ? 'Administrator' : 'Karyawan');
+    const nama = currentUser?.nama || (role === 'admin' ? 'Admin Gudang Pusat' : (role === 'mitra' ? 'Mitra HALTEA' : 'Karyawan'));
     document.getElementById('sidebar-name').textContent = nama;
     const avatarUrl = currentUser?.avatar || 'haltea-logo.png';
     const headerAvatarImg = document.getElementById('header-avatar-img');
@@ -1146,10 +1391,13 @@ function setupSidebar() {
 
     const roleBadge = document.getElementById('sidebar-role-badge');
     if (role === 'admin') {
-        roleBadge.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-red-500 pulse-dot"></span> Admin`;
+        roleBadge.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-red-500 pulse-dot"></span> Admin Gudang`;
         roleBadge.className = 'inline-flex items-center gap-1 text-xs bg-red-100 dark:bg-red-900/30 text-red-600 dark:text-red-400 px-1.5 py-0.5 rounded-full font-medium';
+    } else if (role === 'mitra') {
+        roleBadge.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-emerald-500 pulse-dot"></span> Mitra Booth`;
+        roleBadge.className = 'inline-flex items-center gap-1 text-xs bg-emerald-100 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-400 px-1.5 py-0.5 rounded-full font-medium';
     } else {
-        roleBadge.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-blue-500 pulse-dot"></span> Karyawan`;
+        roleBadge.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-blue-500 pulse-dot"></span> Kasir`;
         roleBadge.className = 'inline-flex items-center gap-1 text-xs bg-blue-100 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400 px-1.5 py-0.5 rounded-full font-medium';
     }
 
@@ -1157,7 +1405,7 @@ function setupSidebar() {
     const nav = document.getElementById('sidebar-nav');
     if (nav) {
         nav.innerHTML = ADMIN_NAV
-            .filter(item => item.role === 'all' || item.role === role)
+            .filter(item => item.roles.includes(role))
             .map(item => `
             <a href="#" id="link-${item.id}" onclick="showPage('${item.id}'); return false;"
                 class="sidebar-link flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-gray-600 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-800/50 hover:text-gray-900 dark:hover:text-white transition-all text-sm font-medium">
@@ -1454,17 +1702,20 @@ async function showPage(pageId) {
         stopKaryawanCamera();
     }
 
+    window.currentPageId = pageId;
     const loaders = {
         dashboard: loadDashboard,
+        harga_franchise: () => window.FranchiseApp?.loadHargaFranchisePage(),
+        belanja_bahan: () => window.FranchiseApp?.loadBelanjaPage(),
         stok: loadStok,
         sop: loadSopPage,
         takaran: loadSopPage,
         transaksi: loadTransaksiCatalog,
         riwayat_transaksi: loadRiwayatTransaksi,
         data_transaksi: loadRiwayatTransaksi,
-        prediksi: loadPrediksi,
-        laporan_keuangan: loadLaporanKeuangan,
-        arus_kas: loadArusKas,
+        prediksi: async () => { await loadPrediksi(); await window.FranchiseApp?.enhancePrediksiHeader(); },
+        laporan_keuangan: () => window.FranchiseApp?.loadKeuanganPage(),
+        arus_kas: () => window.FranchiseApp?.loadKeuanganPage(),
         stok_karyawan: loadStokKaryawan,
         absensi_staf: loadAbsensiStaf,
         absensi_karyawan: loadAbsensiKaryawan,
@@ -1637,7 +1888,15 @@ async function handleLoginSubmit(e) {
             localStorage.setItem('auth_token', data.token);
             localStorage.setItem('auth_login_time', Date.now().toString());
             localStorage.setItem('auth_login_date', new Date().toISOString().slice(0, 10));
-            currentUser = { role: data.role, nama: data.nama, avatar: data.avatar || null };
+            currentUser = {
+                id: data.id || 1,
+                role: data.role,
+                nama: data.nama,
+                mitra_id: data.mitra_id || null,
+                nama_booth: data.nama_booth || null,
+                avatar: data.avatar || null
+            };
+            window.currentUser = currentUser;
             showToast('Login berhasil! Selamat datang ' + (data.nama || username), 'success');
             showApp();
         } else {
@@ -2134,8 +2393,14 @@ function openAddBarangModal() {
     document.getElementById('barang-umum-id').value = '';
     document.getElementById('form-barang-umum').reset();
     document.getElementById('barang-umum-satuan-beli').value = 'Pack';
-    document.getElementById('barang-umum-kode').value = '';
-    document.getElementById('barang-umum-kode').placeholder = 'Contoh: BRG001';
+    const kodeEl = document.getElementById('barang-umum-kode');
+    if (kodeEl) {
+        kodeEl.value = '';
+        kodeEl.placeholder = 'Contoh: BRG001';
+        kodeEl.classList.remove('border-red-500', 'ring-2', 'ring-red-500');
+    }
+    const hintEl = document.getElementById('barang-umum-kode-hint');
+    if (hintEl) hintEl.textContent = 'Kode unik untuk identifikasi barang';
 
     const suffix = document.getElementById('barang-umum-stok-suffix');
     if (suffix) suffix.textContent = '';
@@ -2151,7 +2416,14 @@ function editBarangUmum(id) {
     if (!b) return;
     document.getElementById('modal-barang-umum-title').textContent = 'Edit Info Bahan Baku';
     document.getElementById('barang-umum-id').value = b.id;
-    document.getElementById('barang-umum-kode').value = b.kode_barang;
+    const kodeEl = document.getElementById('barang-umum-kode');
+    if (kodeEl) {
+        kodeEl.value = b.kode_barang;
+        kodeEl.classList.remove('border-red-500', 'ring-2', 'ring-red-500');
+    }
+    const hintEl = document.getElementById('barang-umum-kode-hint');
+    if (hintEl) hintEl.textContent = 'Kode unik untuk identifikasi barang';
+
     document.getElementById('barang-umum-nama').value = b.nama_barang;
     document.getElementById('barang-umum-satuan-beli').value = b.satuan_beli || 'Pack';
 
@@ -2181,6 +2453,26 @@ async function submitBarangGeneral(e) {
             }
         });
         kode = 'BRG' + String(maxNum + 1).padStart(3, '0');
+    }
+
+    // Validasi duplikasi kode barang di sisi client
+    const duplicate = (allBarang || []).find(b => 
+        String(b.id) !== String(id) && 
+        (b.kode_barang || '').trim().toLowerCase() === kode.toLowerCase()
+    );
+
+    if (duplicate) {
+        showToast(`Kode Barang '${kode}' sudah digunakan oleh '${duplicate.nama_barang}'. Silakan gunakan kode lain.`, 'error');
+        const kodeInput = document.getElementById('barang-umum-kode');
+        if (kodeInput) {
+            kodeInput.focus();
+            kodeInput.classList.add('border-red-500', 'ring-2', 'ring-red-500');
+        }
+        const hintEl = document.getElementById('barang-umum-kode-hint');
+        if (hintEl) {
+            hintEl.innerHTML = `<span class="text-red-500 font-semibold">⚠️ Kode '${kode}' sudah digunakan oleh '${duplicate.nama_barang}'</span>`;
+        }
+        return;
     }
 
     let payload = {};
@@ -5564,6 +5856,39 @@ window.onload = () => {
                     if (idEl) idEl.value = '';
                     const formEl = document.getElementById('form-barang-umum');
                     if (formEl) formEl.reset();
+                    const kodeEl = document.getElementById('barang-umum-kode');
+                    if (kodeEl) kodeEl.classList.remove('border-red-500', 'ring-2', 'ring-red-500');
+                    const hintEl = document.getElementById('barang-umum-kode-hint');
+                    if (hintEl) hintEl.textContent = 'Kode unik untuk identifikasi barang';
+                }
+            });
+        }
+
+        const kodeBarangInput = document.getElementById('barang-umum-kode');
+        if (kodeBarangInput) {
+            kodeBarangInput.addEventListener('input', () => {
+                const val = kodeBarangInput.value.trim();
+                const currentId = document.getElementById('barang-umum-id')?.value || '';
+                const hintEl = document.getElementById('barang-umum-kode-hint');
+                if (!val) {
+                    kodeBarangInput.classList.remove('border-red-500', 'ring-2', 'ring-red-500');
+                    if (hintEl) hintEl.textContent = 'Kode unik untuk identifikasi barang';
+                    return;
+                }
+                const found = (allBarang || []).find(b => 
+                    String(b.id) !== String(currentId) && 
+                    (b.kode_barang || '').trim().toLowerCase() === val.toLowerCase()
+                );
+                if (found) {
+                    kodeBarangInput.classList.add('border-red-500', 'ring-2', 'ring-red-500');
+                    if (hintEl) {
+                        hintEl.innerHTML = `<span class="text-red-500 font-semibold">⚠️ Kode '${val}' sudah terdaftar (${found.nama_barang})</span>`;
+                    }
+                } else {
+                    kodeBarangInput.classList.remove('border-red-500', 'ring-2', 'ring-red-500');
+                    if (hintEl) {
+                        hintEl.innerHTML = `<span class="text-emerald-500 font-semibold">✓ Kode '${val}' tersedia</span>`;
+                    }
                 }
             });
         }
@@ -7129,10 +7454,11 @@ function renderKaryawanTable(users) {
     }
 
     tbody.innerHTML = users.map((u, idx) => {
-        const isAdmin = u.role === 'admin';
-        const roleBadge = isAdmin
-            ? `<span class="px-2.5 py-1 rounded-full text-[11px] font-bold bg-purple-100 dark:bg-purple-900/40 text-purple-700 dark:text-purple-300">Administrator</span>`
-            : `<span class="px-2.5 py-1 rounded-full text-[11px] font-bold bg-blue-100 dark:bg-blue-900/40 text-blue-700 dark:text-blue-300">Kasir / Karyawan</span>`;
+        const roleBadge = u.role === 'admin'
+            ? `<span class="px-2.5 py-1 rounded-full text-[11px] font-bold bg-purple-100 dark:bg-purple-900/40 text-purple-700 dark:text-purple-300">Admin Gudang</span>`
+            : (u.role === 'mitra'
+                ? `<span class="px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300">Mitra Franchise</span>`
+                : `<span class="px-2.5 py-1 rounded-full text-[11px] font-bold bg-blue-100 dark:bg-blue-900/40 text-blue-700 dark:text-blue-300">Kasir / Karyawan</span>`);
 
         return `
         <tr class="hover:bg-gray-50/50 dark:hover:bg-gray-800/40 transition">
@@ -7176,6 +7502,14 @@ window.filterKaryawanTable = filterKaryawanTable;
 function openModalTambahKaryawan() {
     const form = document.getElementById('form-tambah-karyawan');
     if (form) form.reset();
+    const roleSelect = document.getElementById('tambah-karyawan-role');
+    if (roleSelect) {
+        const isMitra = currentUser?.role === 'mitra';
+        Array.from(roleSelect.options).forEach(opt => {
+            if (opt.value !== 'kasir') opt.hidden = isMitra;
+        });
+        roleSelect.value = 'kasir';
+    }
     openModal('modal-tambah-karyawan');
 }
 window.openModalTambahKaryawan = openModalTambahKaryawan;

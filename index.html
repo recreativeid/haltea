@@ -2582,8 +2582,14 @@
                 </div>
             </div>
 
-            <!-- ==== LAPORAN KEUANGAN (ADMIN ONLY) ==== -->
-            <div id="page-laporan-keuangan" class="page-content p-4 sm:p-6 fade-in hidden admin-only">
+            <!-- ==== HARGA & MARGIN FRANCHISE (KHUSUS ADMIN GUDANG PUSAT) ==== -->
+            <div id="page-harga-franchise" class="page-content p-4 sm:p-6 fade-in hidden admin-only"></div>
+
+            <!-- ==== BELANJA & ORDER BAHAN BAKU (ADMIN & MITRA) ==== -->
+            <div id="page-belanja-bahan" class="page-content p-4 sm:p-6 fade-in hidden"></div>
+
+            <!-- ==== LAPORAN KEUANGAN TERPADU (ADMIN GUDANG & MITRA BOOTH) ==== -->
+            <div id="page-laporan-keuangan" class="page-content p-4 sm:p-6 fade-in hidden">
                 <div class="mb-4 sm:mb-5 border-b border-gray-200/60 dark:border-gray-800/60 pb-3 sm:pb-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 sm:gap-4">
                     <div>
                         <h1 class="text-lg sm:text-2xl font-bold text-gray-900 dark:text-white">Laporan Keuangan (Laba & Rugi)</h1>
@@ -2743,7 +2749,7 @@
             </div>
 
             <!-- ==== ABSENSI STAF (ADMIN ONLY - REKAP HARIAN, PEKANAN, BULANAN) ==== -->
-            <div id="page-absensi-staf" class="page-content p-4 sm:p-6 fade-in hidden admin-only">
+            <div id="page-absensi-staf" class="page-content p-4 sm:p-6 fade-in hidden">
                 <!-- Top Header & Filter Mode Switcher -->
                 <div class="mb-5 flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-gray-100 dark:border-gray-800 pb-4">
                     <div>
@@ -3147,8 +3153,8 @@
                 </div>
             </div>
 
-            <!-- ==== KELOLA AKUN KARYAWAN (ADMIN ONLY - MANAJEMEN PENGGUNA) ==== -->
-            <div id="page-kelola-karyawan" class="page-content p-4 sm:p-6 fade-in hidden admin-only">
+            <!-- ==== KELOLA AKUN KARYAWAN / MITRA (ADMIN & MITRA) ==== -->
+            <div id="page-kelola-karyawan" class="page-content p-4 sm:p-6 fade-in hidden">
                 <!-- Header -->
                 <div class="mb-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-gray-100 dark:border-gray-800 pb-4">
                     <div>
@@ -3495,7 +3501,8 @@
                     <select id="tambah-karyawan-role" required
                         class="w-full bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-2xl px-4 py-2.5 text-sm font-bold text-gray-900 dark:text-white outline-none focus:ring-2 focus:ring-red-500">
                         <option value="kasir" selected>Kasir / Karyawan (POS & Absensi)</option>
-                        <option value="admin">Administrator (Akses Penuh)</option>
+                        <option value="mitra">Mitra Franchise / Pemilik Booth</option>
+                        <option value="admin">Administrator (Gudang & Franchise Pusat)</option>
                     </select>
                 </div>
                 <div class="pt-2 flex justify-end gap-2">
@@ -3540,7 +3547,8 @@
                     <select id="edit-karyawan-role" required
                         class="w-full bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-2xl px-4 py-2.5 text-sm font-bold text-gray-900 dark:text-white outline-none focus:ring-2 focus:ring-blue-500">
                         <option value="kasir">Kasir / Karyawan (POS & Absensi)</option>
-                        <option value="admin">Administrator (Akses Penuh)</option>
+                        <option value="mitra">Mitra Franchise / Pemilik Booth</option>
+                        <option value="admin">Administrator (Gudang & Franchise Pusat)</option>
                     </select>
                 </div>
                 <div class="pt-2 flex justify-end gap-2">
@@ -3575,7 +3583,7 @@
                             <input type="text" id="barang-umum-kode" placeholder="Contoh: BRG001"
                                 class="w-full bg-gray-50 dark:bg-gray-800/80 border border-gray-200 dark:border-gray-700 rounded-xl px-4 py-3 text-sm outline-none focus:ring-2 focus:ring-red-500 focus:border-transparent text-gray-900 dark:text-white placeholder-gray-400"
                                 required>
-                            <p class="text-xs text-gray-400 dark:text-gray-500 mt-1.5">Kode unik untuk identifikasi barang</p>
+                            <p id="barang-umum-kode-hint" class="text-xs text-gray-400 dark:text-gray-500 mt-1.5">Kode unik untuk identifikasi barang</p>
                         </div>
                         <div>
                             <label class="block text-sm font-semibold text-gray-700 dark:text-gray-300 mb-2">Nama Bahan Baku</label>
@@ -4600,7 +4608,8 @@
         window.BASE_URL = window.location.origin;
     </script>
     <script src="js/haltea_data.js?v=4.7.0"></script>
-    <script src="js/app.js?v=4.7.0"></script>
+    <script src="js/app.js?v=4.8.0"></script>
+    <script src="js/franchise-system.js?v=4.8.0"></script>
     <script>
         // Service Worker Registration for PWA
         if ('serviceWorker' in navigator) {

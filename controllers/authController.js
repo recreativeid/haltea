@@ -2,11 +2,25 @@ import bcrypt from 'bcryptjs';
 import { query } from '../config/database.js';
 import { signToken, getAuthUser } from '../utils/jwtHelper.js';
 
-// In-memory fallback accounts
+// In-memory fallback accounts (3 Roles: admin, mitra, kasir)
 let memoryUsers = [
-    { id: 1, username: 'admin', password: 'admin123', role: 'admin', nama: 'Administrator', avatar: null, created_at: new Date() },
-    { id: 2, username: 'kasir', password: 'kasir123', role: 'kasir', nama: 'Kasir Haltea', avatar: null, created_at: new Date() }
+    { id: 1, username: 'admin', password: 'admin123', role: 'admin', nama: 'Admin Gudang Pusat', mitra_id: null, nama_booth: 'Gudang Pusat HALTEA', avatar: null, created_at: new Date() },
+    { id: 2, username: 'mitra', password: 'mitra123', role: 'mitra', nama: 'Mitra Booth Pusat', mitra_id: 2, nama_booth: 'HALTEA Booth Pusat', avatar: null, created_at: new Date() },
+    { id: 3, username: 'kasir', password: 'kasir123', role: 'kasir', nama: 'Kasir Booth Pusat', mitra_id: 2, nama_booth: 'HALTEA Booth Pusat', avatar: null, created_at: new Date() }
 ];
+
+let usersSchemaChecked = false;
+async function ensureUsersSchema() {
+    if (usersSchemaChecked) return;
+    usersSchemaChecked = true;
+    try {
+        await query("ALTER TABLE users MODIFY COLUMN role VARCHAR(20) NOT NULL DEFAULT 'kasir'").catch(() => {});
+        await query('ALTER TABLE users ADD COLUMN mitra_id INT NULL DEFAULT NULL').catch(() => {});
+        await query('ALTER TABLE users ADD COLUMN nama_booth VARCHAR(120) NULL DEFAULT NULL').catch(() => {});
+    } catch (e) {
+        // Ignore if DB offline or already migrated
+    }
+}
 
 export async function login(req, res) {
     const { username = '', password = '' } = req.body || {};
@@ -20,15 +34,29 @@ export async function login(req, res) {
     }
 
     try {
+        await ensureUsersSchema();
+
         // Auto-seed default accounts if table is empty
         try {
             const [userCount] = await query('SELECT COUNT(*) as count FROM users');
             if (userCount[0].count === 0) {
                 await query(`
-                    INSERT INTO users (username, password, role, nama, avatar) VALUES
-                    ('admin', 'admin123', 'admin', 'Administrator', NULL),
-                    ('kasir', 'kasir123', 'kasir', 'Kasir Haltea', NULL)
+                    INSERT INTO users (username, password, role, nama, mitra_id, nama_booth, avatar) VALUES
+                    ('admin', 'admin123', 'admin', 'Admin Gudang Pusat', NULL, 'Gudang Pusat HALTEA', NULL),
+                    ('mitra', 'mitra123', 'mitra', 'Mitra Booth Pusat', NULL, 'HALTEA Booth Pusat', NULL),
+                    ('kasir', 'kasir123', 'kasir', 'Kasir Booth Pusat', 2, 'HALTEA Booth Pusat', NULL)
                 `);
+            } else {
+                // Ensure a default 'mitra' account exists if upgrading from 2-role DB
+                const [mitraCheck] = await query("SELECT id FROM users WHERE role = 'mitra' LIMIT 1");
+                if (!mitraCheck || mitraCheck.length === 0) {
+                    const [ins] = await query(
+                        "INSERT INTO users (username, password, role, nama, nama_booth, avatar) VALUES ('mitra', 'mitra123', 'mitra', 'Mitra Booth Pusat', 'HALTEA Booth Pusat', NULL)"
+                    );
+                    if (ins && ins.insertId) {
+                        await query("UPDATE users SET mitra_id = ? WHERE role = 'kasir' AND mitra_id IS NULL", [ins.insertId]).catch(() => {});
+                    }
+                }
             }
         } catch (e) {
             console.warn('User seed check notice:', e.message);
@@ -63,19 +91,25 @@ export async function login(req, res) {
         }
 
         if (user && isValidPassword) {
+            const resolvedMitraId = user.role === 'mitra' ? user.id : (user.mitra_id || null);
             const payload = {
                 id: user.id,
                 username: user.username,
                 role: user.role,
-                nama: user.nama
+                nama: user.nama,
+                mitra_id: resolvedMitraId,
+                nama_booth: user.nama_booth || (user.role === 'mitra' ? user.nama : null)
             };
             const token = signToken(payload);
 
             return res.json({
                 success: true,
                 token,
+                id: user.id,
                 role: user.role,
                 nama: user.nama,
+                mitra_id: resolvedMitraId,
+                nama_booth: payload.nama_booth,
                 avatar: user.avatar
             });
         } else {
@@ -100,11 +134,17 @@ export function status(req, res) {
     }
     return res.json({
         logged_in: true,
+        role: user.role,
+        nama: user.nama,
+        mitra_id: user.mitra_id || null,
+        nama_booth: user.nama_booth || null,
         user: {
             id: user.id,
             username: user.username,
             role: user.role,
-            nama: user.nama
+            nama: user.nama,
+            mitra_id: user.mitra_id || null,
+            nama_booth: user.nama_booth || null
         }
     });
 }
@@ -188,19 +228,41 @@ export async function updateProfile(req, res) {
 }
 
 // ============================================================
-// USER MANAGEMENT (ADMIN ONLY)
+// USER MANAGEMENT (ADMIN & MITRA)
 // ============================================================
 
 export async function listUsers(req, res) {
+    await ensureUsersSchema();
+    const auth = req.user || getAuthUser(req);
+    const isMitra = auth && auth.role === 'mitra';
+
     try {
-        const [rows] = await query('SELECT id, username, role, nama, avatar, created_at FROM users ORDER BY id ASC');
-        return res.json(rows || []);
+        let rows = [];
+        if (isMitra) {
+            const [resRows] = await query(
+                "SELECT id, username, role, nama, mitra_id, nama_booth, avatar, created_at FROM users WHERE role = 'kasir' AND mitra_id = ? ORDER BY id ASC",
+                [auth.id]
+            );
+            rows = resRows || [];
+        } else {
+            const [resRows] = await query(
+                'SELECT id, username, role, nama, mitra_id, nama_booth, avatar, created_at FROM users ORDER BY id ASC'
+            );
+            rows = resRows || [];
+        }
+        return res.json(rows);
     } catch (err) {
-        return res.json(memoryUsers.map(u => ({
+        let list = memoryUsers;
+        if (isMitra) {
+            list = memoryUsers.filter(u => u.role === 'kasir' && String(u.mitra_id) === String(auth.id));
+        }
+        return res.json(list.map(u => ({
             id: u.id,
             username: u.username,
             role: u.role,
             nama: u.nama,
+            mitra_id: u.mitra_id || null,
+            nama_booth: u.nama_booth || null,
             avatar: u.avatar,
             created_at: u.created_at
         })));
@@ -208,10 +270,26 @@ export async function listUsers(req, res) {
 }
 
 export async function createUser(req, res) {
-    const { username = '', password = '', nama = '', role = 'kasir' } = req.body || {};
+    await ensureUsersSchema();
+    const auth = req.user || getAuthUser(req);
+    const isMitra = auth && auth.role === 'mitra';
+
+    const { username = '', password = '', nama = '', role = 'kasir', mitra_id = null, nama_booth = '' } = req.body || {};
     const cleanUser = username.trim().toLowerCase();
     const cleanNama = nama.trim() || cleanUser;
-    const cleanRole = role === 'admin' ? 'admin' : 'kasir';
+
+    // Mitra can ONLY create 'kasir' accounts tied to themselves
+    let cleanRole = 'kasir';
+    if (!isMitra) {
+        if (role === 'admin' || role === 'mitra' || role === 'kasir') cleanRole = role;
+    }
+
+    const resolvedMitraId = isMitra
+        ? auth.id
+        : (cleanRole === 'kasir' ? (mitra_id ? parseInt(mitra_id, 10) : null) : null);
+    const resolvedBooth = isMitra
+        ? (auth.nama_booth || auth.nama || 'Booth Mitra')
+        : (nama_booth.trim() || (cleanRole === 'mitra' ? cleanNama : null));
 
     if (!cleanUser || !password) {
         return res.status(400).json({ success: false, message: 'Username dan Password wajib diisi.' });
@@ -231,13 +309,13 @@ export async function createUser(req, res) {
         }
 
         const [result] = await query(
-            'INSERT INTO users (username, password, role, nama, avatar) VALUES (?, ?, ?, ?, NULL)',
-            [cleanUser, password.trim(), cleanRole, cleanNama]
+            'INSERT INTO users (username, password, role, nama, mitra_id, nama_booth, avatar) VALUES (?, ?, ?, ?, ?, ?, NULL)',
+            [cleanUser, password.trim(), cleanRole, cleanNama, resolvedMitraId, resolvedBooth]
         );
 
         return res.status(201).json({
             success: true,
-            message: `Akun ${cleanNama} (${cleanUser}) berhasil dibuat!`,
+            message: `Akun ${cleanNama} (${cleanUser} - ${cleanRole.toUpperCase()}) berhasil dibuat!`,
             id: result.insertId
         });
     } catch (err) {
@@ -248,21 +326,26 @@ export async function createUser(req, res) {
             password: password.trim(),
             role: cleanRole,
             nama: cleanNama,
+            mitra_id: resolvedMitraId,
+            nama_booth: resolvedBooth,
             avatar: null,
             created_at: new Date()
         };
         memoryUsers.push(newObj);
         return res.status(201).json({
             success: true,
-            message: `Akun ${cleanNama} (${cleanUser}) berhasil dibuat (memory)!`,
+            message: `Akun ${cleanNama} (${cleanUser} - ${cleanRole.toUpperCase()}) berhasil dibuat!`,
             id: newObj.id
         });
     }
 }
 
 export async function updateUser(req, res) {
+    await ensureUsersSchema();
+    const auth = req.user || getAuthUser(req);
+    const isMitra = auth && auth.role === 'mitra';
     const { id } = req.params;
-    const { nama, password, role } = req.body || {};
+    const { nama, password, role, mitra_id, nama_booth } = req.body || {};
 
     try {
         let user = null;
@@ -277,8 +360,14 @@ export async function updateUser(req, res) {
             return res.status(404).json({ success: false, message: 'Akun tidak ditemukan.' });
         }
 
+        if (isMitra && (user.role !== 'kasir' || String(user.mitra_id) !== String(auth.id))) {
+            return res.status(403).json({ success: false, message: 'Mitra hanya dapat mengubah akun kasir miliknya sendiri.' });
+        }
+
         const newNama = (nama !== undefined && nama.trim() !== '') ? nama.trim() : user.nama;
-        const newRole = role !== undefined ? role : user.role;
+        const newRole = (!isMitra && role !== undefined) ? role : user.role;
+        const newMitraId = isMitra ? auth.id : (mitra_id !== undefined ? (mitra_id ? parseInt(mitra_id, 10) : null) : user.mitra_id);
+        const newBooth = nama_booth !== undefined ? nama_booth.trim() : user.nama_booth;
         let newPassword = user.password;
 
         if (password && password.trim() !== '') {
@@ -286,17 +375,22 @@ export async function updateUser(req, res) {
         }
 
         try {
-            await query('UPDATE users SET nama = ?, role = ?, password = ? WHERE id = ?', [newNama, newRole, newPassword, id]);
+            await query(
+                'UPDATE users SET nama = ?, role = ?, password = ?, mitra_id = ?, nama_booth = ? WHERE id = ?',
+                [newNama, newRole, newPassword, newMitraId, newBooth, id]
+            );
         } catch (e) {
             user.nama = newNama;
             user.role = newRole;
             user.password = newPassword;
+            user.mitra_id = newMitraId;
+            user.nama_booth = newBooth;
         }
 
         return res.json({
             success: true,
             message: 'Akun berhasil diperbarui!',
-            user: { id, nama: newNama, role: newRole }
+            user: { id, nama: newNama, role: newRole, mitra_id: newMitraId, nama_booth: newBooth }
         });
     } catch (err) {
         return res.status(500).json({ success: false, message: err.message });
@@ -304,14 +398,27 @@ export async function updateUser(req, res) {
 }
 
 export async function deleteUser(req, res) {
-    const auth = getAuthUser(req);
+    const auth = req.user || getAuthUser(req);
+    const isMitra = auth && auth.role === 'mitra';
     const { id } = req.params;
 
     if (auth && String(auth.id) === String(id)) {
-        return res.status(400).json({ success: false, message: 'Tidak dapat menghapus akun admin yang sedang login!' });
+        return res.status(400).json({ success: false, message: 'Tidak dapat menghapus akun yang sedang login!' });
     }
 
     try {
+        if (isMitra) {
+            let target = null;
+            try {
+                const [rows] = await query('SELECT id, role, mitra_id FROM users WHERE id = ?', [id]);
+                target = rows[0];
+            } catch (e) {
+                target = memoryUsers.find(u => u.id === parseInt(id, 10));
+            }
+            if (!target || target.role !== 'kasir' || String(target.mitra_id) !== String(auth.id)) {
+                return res.status(403).json({ success: false, message: 'Mitra hanya dapat menghapus kasir miliknya sendiri.' });
+            }
+        }
         try {
             await query('DELETE FROM users WHERE id = ?', [id]);
         } catch (e) {
